@@ -52,13 +52,25 @@ class ApiClient:
         )
 
     # --------------------
+    # Close methods
+    # --------------------
+    def close(self):
+        """Close sync client."""
+        self._sync_client.close()
+
+    async def aclose(self):
+        """Close async client."""
+        await self._async_client.aclose()
+        self._sync_client.close()
+
+    # --------------------
     # Sync context management
     # --------------------
     def __enter__(self):
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
-        self._sync_client.close()
+        self.close()
 
     # --------------------
     # Async context management
@@ -67,12 +79,8 @@ class ApiClient:
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
-        await self._async_client.aclose()
-        self._sync_client.close()
+        await self.aclose()
 
-        # --------------------
-        # Internal generic request methods
-        # --------------------
 
     # --------------------
     # Internal generic request methods
