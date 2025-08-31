@@ -1,6 +1,6 @@
 import httpx
 
-class HttpClient:
+class ApiClient:
     def __init__(self, base_url: str, headers: dict | None = None, timeout: int = 10):
         self.base_url = base_url
         self.headers = headers or {}
@@ -29,7 +29,7 @@ class HttpClient:
 
 
 if __name__ == '__main__':
-    client = HttpClient(base_url='https://jsonplaceholder.typicode.com')
+    client = ApiClient(base_url='https://jsonplaceholder.typicode.com')
 
     # Example GET request
     print(client.get('/posts', params={'userId': 1}))
