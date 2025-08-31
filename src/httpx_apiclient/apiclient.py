@@ -1,7 +1,9 @@
-from typing import Optional, Dict, Any, Type, TypeVar
+from typing import Optional, Dict, Any, Type, TypeVar, Union, List
 import httpx
 from httpx import Response
 from pydantic import BaseModel
+
+from httpx_apiclient.logging_hooks import log_request, log_response
 
 T = TypeVar("T", bound=BaseModel)
 DEFAULT_TIMEOUT = 10.0
@@ -9,25 +11,23 @@ DEFAULT_TIMEOUT = 10.0
 
 class ApiClient:
     def __init__(
-        self,
-        base_url: str,
-        headers: Optional[Dict[str, str]] = None,
-        transport_level_retries: int = 0,
-        transport: Optional[httpx.BaseTransport] = None,
-        async_transport: Optional[httpx.BaseTransport] = None,
+            self,
+            base_url: str,
+            headers: Optional[Dict[str, str]] = None,
+            transport_level_retries: int = 0,
+            transport: Optional[httpx.BaseTransport] = None,
+            async_transport: Optional[httpx.BaseTransport] = None,
+            debug: bool = False,
+            event_hooks: Optional[Dict[str, list]] = None,
     ):
-        """
-        ApiClient constructor.
-
-        Args:
-            base_url: Base URL of the API.
-            headers: Optional default headers.
-            transport_level_retries: Optional transport-level retries (httpx Client) if transport is not provided.
-            transport: Optional httpx transport for sync requests.
-            async_transport: Optional httpx transport for async requests.
-        """
         self.base_url = base_url.rstrip("/")
         self.headers = headers or {}
+
+        # Merge hooks
+        self._final_hooks = event_hooks.copy() if event_hooks else {"request": [], "response": []}
+        if debug:
+            self._final_hooks.setdefault("request", []).append(log_request)
+            self._final_hooks.setdefault("response", []).append(log_response)
 
         # Sync client
         if transport is None:
@@ -37,6 +37,7 @@ class ApiClient:
             headers=self.headers,
             timeout=DEFAULT_TIMEOUT,
             transport=transport,
+            event_hooks=self._final_hooks,
         )
 
         # Async client
@@ -47,50 +48,99 @@ class ApiClient:
             headers=self.headers,
             timeout=DEFAULT_TIMEOUT,
             transport=async_transport,
+            event_hooks=self._final_hooks,
         )
 
-    # =======================
-    # Sync methods
-    # =======================
-    def request(self, method: str, path: str, json: Optional[Dict[str, Any]] = None, **kwargs) -> Response:
-        response = self._sync_client.request(method.upper(), path.lstrip("/"), json=json, **kwargs)
+    # --------------------
+    # Sync context management
+    # --------------------
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self._sync_client.close()
+
+    # --------------------
+    # Async context management
+    # --------------------
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb):
+        await self._async_client.aclose()
+        self._sync_client.close()
+
+        # --------------------
+        # Internal generic request methods
+        # --------------------
+
+    # --------------------
+    # Internal generic request methods
+    # --------------------
+    def _sync_request(
+            self,
+            method: str,
+            path: str,
+            **kwargs,
+    ) -> Response:
+        response = self._sync_client.request(method.upper(), path.lstrip("/"), **kwargs)
         response.raise_for_status()
         return response
 
-    def get(self, path: str, **kwargs) -> Response:
-        return self.request("GET", path, **kwargs)
-
-    def post(self, path: str, **kwargs) -> Response:
-        return self.request("POST", path, **kwargs)
-
-    def patch(self, path: str, **kwargs) -> Response:
-        return self.request("PATCH", path, **kwargs)
-
-    def delete(self, path: str, **kwargs) -> Response:
-        return self.request("DELETE", path, **kwargs)
-
-    # =======================
-    # Async methods
-    # =======================
-    async def async_request(self, method: str, path: str, json: Optional[Dict[str, Any]] = None, **kwargs) -> Response:
-        response = await self._async_client.request(method.upper(), path.lstrip("/"), json=json, **kwargs)
+    async def _async_request(
+            self,
+            method: str,
+            path: str,
+            **kwargs,
+    ) -> Response:
+        response = await self._async_client.request(method.upper(), path.lstrip("/"), **kwargs)
         response.raise_for_status()
         return response
 
-    async def async_get(self, path: str, **kwargs) -> Response:
-        return await self.async_request("GET", path, **kwargs)
-
-    async def async_post(self, path: str, **kwargs) -> Response:
-        return await self.async_request("POST", path, **kwargs)
-
-    async def async_patch(self, path: str, **kwargs) -> Response:
-        return await self.async_request("PATCH", path, **kwargs)
-
-    async def async_delete(self, path: str, **kwargs) -> Response:
-        return await self.async_request("DELETE", path, **kwargs)
-
-    # =======================
+    # --------------------
     # Typed response parsing
-    # =======================
-    def parse_response(self, response: Response, model: Type[T]) -> T:
-        return model.model_validate(response.json())
+    # --------------------
+    def _parse(self, response: Response, model: Type[T]) -> Union[T, List[T]]:
+        data = response.json()
+        if isinstance(data, list):
+            return [model.model_validate(item) for item in data]
+        return model.model_validate(data)
+
+    # --------------------
+    # User-friendly sync methods
+    # --------------------
+    def request(self, method: str, path: str, model: Type[T] = None, **kwargs) -> Union[Response, T, List[T]]:
+        resp = self._sync_request(method, path, **kwargs)
+        return self._parse(resp, model) if model else resp
+
+    def get(self, path: str, model: Type[T] = None, **kwargs) -> Union[Response, T, List[T]]:
+        return self.request("GET", path, model=model, **kwargs)
+
+    def post(self, path: str, model: Type[T] = None, **kwargs) -> Union[Response, T, List[T]]:
+        return self.request("POST", path, model=model, **kwargs)
+
+    def patch(self, path: str, model: Type[T] = None, **kwargs) -> Union[Response, T, List[T]]:
+        return self.request("PATCH", path, model=model, **kwargs)
+
+    def delete(self, path: str, model: Type[T] = None, **kwargs) -> Union[Response, T, List[T]]:
+        return self.request("DELETE", path, model=model, **kwargs)
+
+    # --------------------
+    # Async methods
+    # --------------------
+    async def async_request(self, method: str, path: str, model: Type[T] = None, **kwargs) -> Union[
+        Response, T, List[T]]:
+        resp = await self._async_request(method, path, **kwargs)
+        return self._parse(resp, model) if model else resp
+
+    async def async_get(self, path: str, model: Type[T] = None, **kwargs) -> Union[Response, T, List[T]]:
+        return await self.async_request("GET", path, model=model, **kwargs)
+
+    async def async_post(self, path: str, model: Type[T] = None, **kwargs) -> Union[Response, T, List[T]]:
+        return await self.async_request("POST", path, model=model, **kwargs)
+
+    async def async_patch(self, path: str, model: Type[T] = None, **kwargs) -> Union[Response, T, List[T]]:
+        return await self.async_request("PATCH", path, model=model, **kwargs)
+
+    async def async_delete(self, path: str, model: Type[T] = None, **kwargs) -> Union[Response, T, List[T]]:
+        return await self.async_request("DELETE", path, model=model, **kwargs)

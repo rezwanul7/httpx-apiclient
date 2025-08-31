@@ -1,13 +1,8 @@
 import asyncio
 from pydantic import BaseModel
 from src.httpx_apiclient.apiclient import ApiClient
-from httpx import Response
-from typing import Type, TypeVar, List
+from typing import List
 
-# ==========================
-# Typed response example
-# ==========================
-T = TypeVar("T")
 
 class Post(BaseModel):
     userId: int
@@ -16,58 +11,67 @@ class Post(BaseModel):
     body: str
 
 
-client = ApiClient("https://jsonplaceholder.typicode.com", transport_level_retries=2)
-
-
+# ==========================
+# Sync CRUD example
+# ==========================
 def sync_crud_example():
-    # =======================
-    # Sync CRUD using parse_response
-    # =======================
+    with ApiClient("https://jsonplaceholder.typicode.com", transport_level_retries=2, debug=True) as client:
+        # Create
+        post_obj: Post = client.post(
+            "/posts",
+            json={"title": "Hello", "body": "World", "userId": 1},
+            model=Post
+        )
+        print("Created Post:", post_obj)
 
-    # Create
-    post_resp: Response = client.post("/posts", json={"title": "Hello", "body": "World", "userId": 1})
-    post_obj: Post = client.parse_response(post_resp, Post)
-    print("Created Post:", post_obj)
+        # Read (list)
+        posts_list: List[Post] = client.get("/posts", params={"userId": 1}, model=Post)
+        print("Fetched Posts:", posts_list)
 
-    # Read (list)
-    posts_resp: Response = client.get("/posts", params={"userId": 1})
-    posts_list: List[Post] = [client.parse_response(Response(200, json=p), Post) for p in posts_resp.json()]
-    print("Fetched Posts:", posts_list)
+        # Update
+        updated_post: Post = client.patch(
+            "/posts/1",
+            json={"title": "Updated"},
+            model=Post
+        )
+        print("Updated Post:", updated_post)
 
-    # Update
-    updated_resp: Response = client.patch("/posts/1", json={"title": "Updated"})
-    updated_post: Post = client.parse_response(updated_resp, Post)
-    print("Updated Post:", updated_post)
-
-    # Delete
-    del_resp: Response = client.delete("/posts/1")
-    print("Delete Status:", del_resp.status_code)
+        # Delete
+        del_resp = client.delete("/posts/1")
+        print("Delete Status:", del_resp.status_code)
 
 
 # ==========================
 # Async CRUD example
 # ==========================
 async def async_crud_example():
-    async_client = ApiClient("https://jsonplaceholder.typicode.com", transport_level_retries=2)
+    async with ApiClient("https://jsonplaceholder.typicode.com", transport_level_retries=2) as client:
+        # Create
+        post_obj: Post = await client.async_post(
+            "/posts",
+            json={"title": "Hello", "body": "World", "userId": 1},
+            model=Post
+        )
+        print("Async Created Post:", post_obj)
 
-    # Create
-    post_resp = await async_client.async_post("/posts", json={"title": "Hello", "body": "World", "userId": 1})
-    post_obj = async_client.parse_response(post_resp, Post)
-    print("Async Created Post:", post_obj)
+        # Read
+        post_obj: Post = await client.async_get(
+            "/posts/1",
+            model=Post
+        )
+        print("Async Fetched Post:", post_obj)
 
-    # Read
-    post_resp = await async_client.async_get("/posts/1")
-    post_obj = async_client.parse_response(post_resp, Post)
-    print("Async Fetched Post:", post_obj)
+        # Update
+        updated_post: Post = await client.async_patch(
+            "/posts/1",
+            json={"title": "Updated"},
+            model=Post
+        )
+        print("Async Updated Post:", updated_post)
 
-    # Update
-    updated_resp = await async_client.async_patch("/posts/1", json={"title": "Updated"})
-    updated_post = async_client.parse_response(updated_resp, Post)
-    print("Async Updated Post:", updated_post)
-
-    # Delete
-    del_resp = await async_client.async_delete("/posts/1")
-    print("Async Delete Status:", del_resp.status_code)
+        # Delete
+        del_resp = await client.async_delete("/posts/1")
+        print("Async Delete Status:", del_resp.status_code)
 
 
 if __name__ == '__main__':
