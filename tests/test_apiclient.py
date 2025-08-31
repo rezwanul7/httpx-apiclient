@@ -1,47 +1,67 @@
-import pytest
 import httpx
-from httpx_apiclient import ApiClient
+import pytest
+import respx
+from httpx import ConnectError
+from src.httpx_apiclient import ApiClient
 
+BASE_URL = "https://jsonplaceholder.typicode.com"
 
+# -------------------------
+# Fixture: ApiClient instance
+# -------------------------
 @pytest.fixture
-def mock_client(mocker):
-    """Fixture to patch httpx.Client inside ApiClient."""
-    mock = mocker.patch("httpx.Client")
-    instance = mock.return_value
-    # Configure default mocked response
-    response = mocker.Mock(spec=httpx.Response)
-    response.json.return_value = {"success": True}
-    response.raise_for_status.return_value = None
-    instance.get.return_value = response
-    instance.post.return_value = response
-    instance.patch.return_value = response
-    instance.delete.return_value = response
-    return instance
+def client():
+    return ApiClient(base_url=BASE_URL, transport_level_retries=2)  # transport-level retries enabled
 
+# -------------------------
+# Test GET request
+# -------------------------
+@respx.mock
+def test_get_request(client):
+    endpoint = f"{BASE_URL}/posts/1"
+    route = respx.get(endpoint).mock(return_value=httpx.Response(200, json={"id": 1, "title": "Test Post"}))
 
-def test_get_request(mock_client):
-    client = ApiClient("https://api.example.com")
-    result = client.get("/items", params={"q": "test"})
-    mock_client.get.assert_called_once_with("/items", params={"q": "test"})
-    assert result == {"success": True}
+    response = client.get("/posts/1")
+    assert response.status_code == 200
+    assert response.json()["id"] == 1
+    assert route.call_count == 1
 
+# -------------------------
+# Test POST request
+# -------------------------
+@respx.mock
+def test_post_request(client):
+    endpoint = f"{BASE_URL}/posts"
+    payload = {"title": "New Post"}
+    route = respx.post(endpoint).mock(return_value=httpx.Response(201, json={"id": 101, **payload}))
 
-def test_post_request(mock_client):
-    client = ApiClient("https://api.example.com")
-    result = client.post("/items", data={"name": "foo"})
-    mock_client.post.assert_called_once_with("/items", json={"name": "foo"})
-    assert result == {"success": True}
+    response = client.post("/posts", json=payload)
+    assert response.status_code == 201
+    assert response.json()["id"] == 101
+    assert route.call_count == 1
 
+# -------------------------
+# Test PATCH request
+# -------------------------
+@respx.mock
+def test_patch_request(client):
+    endpoint = f"{BASE_URL}/posts/1"
+    payload = {"title": "Updated Title"}
+    route = respx.patch(endpoint).mock(return_value=httpx.Response(200, json={"id": 1, **payload}))
 
-def test_patch_request(mock_client):
-    client = ApiClient("https://api.example.com")
-    result = client.patch("/items/1", data={"name": "bar"})
-    mock_client.patch.assert_called_once_with("/items/1", json={"name": "bar"})
-    assert result == {"success": True}
+    response = client.patch("/posts/1", json=payload)
+    assert response.status_code == 200
+    assert response.json()["title"] == "Updated Title"
+    assert route.call_count == 1
 
+# -------------------------
+# Test DELETE request
+# -------------------------
+@respx.mock
+def test_delete_request(client):
+    endpoint = f"{BASE_URL}/posts/1"
+    route = respx.delete(endpoint).mock(return_value=httpx.Response(200, json={}))
 
-def test_delete_request(mock_client):
-    client = ApiClient("https://api.example.com")
-    result = client.delete("/items/1")
-    mock_client.delete.assert_called_once_with("/items/1")
-    assert result == {"success": True}
+    response = client.delete("/posts/1")
+    assert response.status_code == 200
+    assert route.call_count == 1
